@@ -3,10 +3,13 @@
 OpenCode 企业微信桥接 — 让 OpenCode 接入企业微信
 
 基于企业微信智能机器人 WebSocket 长连接通道，提供：
-- 消息收发（文本、图片、语音、文件）
-- 流式回复（Markdown 渲染）
+- 消息收发（文本、图片、语音、文件、视频、图文混排）
+- 语音消息自动转文字处理
+- 流式回复（Markdown 渲染，非阻塞推送避免积压）
 - 模板卡片交互（按钮、投票、选择）
 - 自动权限批准
+- 用户反馈事件监听
+- 支持私有部署（自定义 WebSocket 地址）
 
 ## 安装
 
@@ -25,7 +28,10 @@ opencode-qiwei setup
   "botId": "your-bot-id",
   "secret": "your-bot-secret",
   "opencodeUrl": "http://localhost:19876",
-  "autoApprove": true
+  "autoApprove": true,
+  "wsUrl": "wss://openws.work.weixin.qq.com",
+  "maxAuthFailureAttempts": 5,
+  "nonBlockingStream": true
 }
 ```
 

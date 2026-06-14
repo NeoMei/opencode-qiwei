@@ -23,7 +23,7 @@ export default function QiweiPlugin(_ctx: any) {
 
   return {
     name: 'opencode-qiwei',
-    version: '0.1.0',
+    version: '0.2.0',
 
     async start() {
       try {
@@ -38,8 +38,13 @@ export default function QiweiPlugin(_ctx: any) {
           secret: config.secret,
           reconnectInterval: 2000,
           maxReconnectAttempts: -1,
+          maxAuthFailureAttempts: config.maxAuthFailureAttempts ?? 5,
           heartbeatInterval: 30000,
+          requestTimeout: config.requestTimeout ?? 10000,
         };
+        if (config.wsUrl) {
+          wsClientOptions.wsUrl = config.wsUrl;
+        }
         if (config.scene !== undefined) {
           wsClientOptions.scene = config.scene;
         }
@@ -55,11 +60,24 @@ export default function QiweiPlugin(_ctx: any) {
           opencode.subscribeEvents().then(s => eventHandler!.start(s)).catch(() => {});
         }
 
+        // 消息事件
         wsClient.on('message.text', f => messageHandler.handleMessage(f).catch(e => log.error('text', e)));
         wsClient.on('message.image', f => messageHandler.handleImageMessage(f).catch(e => log.error('image', e)));
         wsClient.on('message.mixed', f => messageHandler.handleMixedMessage(f).catch(e => log.error('mixed', e)));
+        wsClient.on('message.voice', f => messageHandler.handleVoiceMessage(f).catch(e => log.error('voice', e)));
+        wsClient.on('message.file', f => messageHandler.handleFileMessage(f).catch(e => log.error('file', e)));
+        wsClient.on('message.video', f => messageHandler.handleVideoMessage(f).catch(e => log.error('video', e)));
+
+        // 事件回调
         wsClient.on('event.enter_chat', f => messageHandler.handleEnterChat(f).catch(e => log.error('enter', e)));
         wsClient.on('event.template_card_event', f => messageHandler.handleCardEvent(f).catch(e => log.error('card', e)));
+        wsClient.on('event.feedback_event', f => {
+          const userid = f.body?.from?.userid;
+          log.info(`💬 用户反馈: ${userid}`);
+        });
+        wsClient.on('event.disconnected_event', f => {
+          log.warn('🔌 服务端要求断开（可能有多端登录）');
+        });
 
         wsClient.connect();
         log.info('插件已启动');

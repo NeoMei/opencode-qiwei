@@ -21,6 +21,10 @@ const WecomConfigSchema = z.object({
   autoApprove: z.boolean().default(false),
   scene: z.number().int().optional(),
   plugVersion: z.string().optional(),
+  maxAuthFailureAttempts: z.number().int().optional(),
+  wsUrl: z.string().optional(),
+  requestTimeout: z.number().int().positive().optional(),
+  nonBlockingStream: z.boolean().optional().default(true),
 });
 
 const DEFAULT_CONFIG_PATH = join(homedir(), '.config', 'opencode', 'qiwei.json');

@@ -1,6 +1,6 @@
 {
   "name": "@neomei/opencode-qiwei",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "OpenCode 企业微信桥接 — 让 OpenCode 接入企业微信",
   "type": "module",
   "main": "dist/index.js",

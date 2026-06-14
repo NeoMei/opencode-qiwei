@@ -84,7 +84,7 @@ async function main() {
   try {
     if (cmd === 'setup') return await runSetup();
     if (cmd === 'doctor') return await runDoctor();
-    if (cmd === 'status') { console.log('opencode-qiwei v0.1.0'); return; }
+    if (cmd === 'status') { console.log('opencode-qiwei v0.2.0'); return; }
     if (cmd === 'start') return await startStandalone();
     console.log('用法: opencode-qiwei <start|setup|doctor|status>');
   } catch (err) {

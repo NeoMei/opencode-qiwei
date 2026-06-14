@@ -40,8 +40,14 @@ export async function startStandalone(options: { configPath?: string } = {}) {
     secret: config.secret,
     reconnectInterval: 2000,
     maxReconnectAttempts: -1,
+    maxAuthFailureAttempts: config.maxAuthFailureAttempts ?? 5,
     heartbeatInterval: 30000,
+    requestTimeout: config.requestTimeout ?? 10000,
   };
+  // 私有部署自定义 WebSocket 地址
+  if (config.wsUrl) {
+    wsClientOptions.wsUrl = config.wsUrl;
+  }
   // 企业微信后台可能要求 scene 和 plug_version 才能通过认证
   if (config.scene !== undefined) {
     wsClientOptions.scene = config.scene;
@@ -73,12 +79,25 @@ export async function startStandalone(options: { configPath?: string } = {}) {
   wsClient.on('message.text', frame => messageHandler.handleMessage(frame).catch(e => log.error('text')));
   wsClient.on('message.image', frame => messageHandler.handleImageMessage(frame).catch(e => log.error('image')));
   wsClient.on('message.mixed', frame => messageHandler.handleMixedMessage(frame).catch(e => log.error('mixed')));
+  wsClient.on('message.voice', frame => messageHandler.handleVoiceMessage(frame).catch(e => log.error('voice')));
+  wsClient.on('message.file', frame => messageHandler.handleFileMessage(frame).catch(e => log.error('file')));
+  wsClient.on('message.video', frame => messageHandler.handleVideoMessage(frame).catch(e => log.error('video')));
+
+  // 事件回调
   wsClient.on('event.enter_chat', frame => messageHandler.handleEnterChat(frame).catch(e => log.error('enter')));
   wsClient.on('event.template_card_event', frame => messageHandler.handleCardEvent(frame).catch(e => log.error('card')));
+  wsClient.on('event.feedback_event', frame => {
+    const userid = frame.body?.from?.userid;
+    log.info(`💬 用户反馈: ${userid}`);
+  });
+  wsClient.on('event.disconnected_event', frame => {
+    log.warn('🔌 服务端要求断开（可能有多端登录），SDK 将自动处理');
+  });
 
   wsClient.on('connected', () => log.info('🔗 WebSocket 已连接'));
   wsClient.on('authenticated', () => console.log('✅ 企业微信认证成功\n'));
   wsClient.on('disconnected', reason => log.warn(`🔌 断开: ${reason}`));
+  wsClient.on('reconnecting', attempt => log.info(`🔄 重连中 (第 ${attempt} 次)...`));
   wsClient.on('error', err => log.error(`WebSocket 错误: ${err.message}`));
 
   wsClient.connect();

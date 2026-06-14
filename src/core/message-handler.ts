@@ -2,7 +2,7 @@
  * 消息处理器 — 企微消息 ↔ OpenCode 流式回复
  */
 
-import type { WsFrame, TextMessage, ImageMessage, MixedMessage, WSClient } from '@wecom/aibot-node-sdk';
+import type { WsFrame, TextMessage, ImageMessage, MixedMessage, VoiceMessage, FileMessage, VideoMessage, WSClient } from '@wecom/aibot-node-sdk';
 import type { WecomConfig, PendingInteraction } from './types.js';
 import { SessionManager } from './session-manager.js';
 import { OpenCodeClient } from '../opencode/client.js';
@@ -235,7 +235,15 @@ export class MessageHandler {
       : stream.lastContent;
 
     try {
-      await this.wsClient.replyStream(stream.frame, stream.streamId, content, false);
+      if (this.config.nonBlockingStream) {
+        // 非阻塞模式：如果上一帧还没 ack 就跳过，避免中间帧积压
+        const result = await this.wsClient.replyStreamNonBlocking(stream.frame, stream.streamId, content, false);
+        if (result === 'skipped') {
+          log.debug('流式帧已跳过（等待 ack）');
+        }
+      } else {
+        await this.wsClient.replyStream(stream.frame, stream.streamId, content, false);
+      }
     } catch (err) {
       log.debug('流式推送跳过', { err });
     }
@@ -279,6 +287,45 @@ export class MessageHandler {
       const textFrame = { ...frame, body: { ...msg, text: { content: textParts } } } as unknown as WsFrame<TextMessage>;
       await this.handleMessage(textFrame);
     }
+  }
+
+  /** 处理语音消息（SDK 已将语音转文本） */
+  async handleVoiceMessage(frame: WsFrame<VoiceMessage>) {
+    const msg = frame.body!;
+    const chatId = msg.chatid || msg.from.userid;
+    const chatType: ('single' | 'group') = (msg.chattype as any) || 'single';
+    const text = msg.voice?.content || '';
+
+    log.info(`🎤 ${chatId}(${chatType}): 语音转文本 "${text.slice(0, 80)}"`);
+
+    if (!text.trim()) {
+      await this.wsClient.replyStream(frame, `e_${Date.now()}`, '没能听清你说的话，能再发一次吗？', true);
+      return;
+    }
+
+    // 语音转文本后当作普通文本处理
+    const textFrame = { ...frame, body: { ...msg, text: { content: text } } } as unknown as WsFrame<TextMessage>;
+    await this.handleMessage(textFrame);
+  }
+
+  /** 处理文件消息 */
+  async handleFileMessage(frame: WsFrame<FileMessage>) {
+    const msg = frame.body!;
+    const chatId = msg.chatid || msg.from.userid;
+    log.info(`📎 ${chatId}: 收到文件`);
+    // 文件暂不支持解析，回复提示
+    await this.wsClient.replyStream(frame, `e_${Date.now()}`,
+      '收到你的文件了～但我暂时还不能读取文件内容，请把需要的内容以文字形式发给我吧 📝', true);
+  }
+
+  /** 处理视频消息 */
+  async handleVideoMessage(frame: WsFrame<VideoMessage>) {
+    const msg = frame.body!;
+    const chatId = msg.chatid || msg.from.userid;
+    log.info(`🎬 ${chatId}: 收到视频`);
+    // 视频暂不支持解析，回复提示
+    await this.wsClient.replyStream(frame, `e_${Date.now()}`,
+      '收到你的视频了～但我暂时还不能观看视频内容，请用文字描述你的需求吧 📝', true);
   }
 
   /** 进入会话事件 */

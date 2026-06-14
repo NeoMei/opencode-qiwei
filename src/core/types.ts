@@ -32,6 +32,14 @@ export interface WecomConfig {
   scene?: number;
   /** 插件版本号（企业微信后台要求的 plug_version，可选） */
   plugVersion?: string;
+  /** 认证失败最大重试次数，-1 为无限重试（默认 5） */
+  maxAuthFailureAttempts?: number;
+  /** 自定义 WebSocket 连接地址（私有部署企业使用） */
+  wsUrl?: string;
+  /** 请求超时时间（毫秒，默认 10000） */
+  requestTimeout?: number;
+  /** 是否启用非阻塞流式推送（避免中间帧积压，默认 true） */
+  nonBlockingStream?: boolean;
 }
 
 /** 企微消息 */
