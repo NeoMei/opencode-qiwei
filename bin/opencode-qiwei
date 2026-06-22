@@ -1,94 +1,151 @@
 #!/usr/bin/env node
 /**
  * opencode-qiwei CLI — 企业微信桥接命令行工具
+ * 
+ * 命令:
+ *   start [--daemon]          启动桥接
+ *   setup                     配置向导
+ *   doctor                    连接预检
+ *   status                    版本信息
+ *   --resolve-opencode        输出 opencode 命令路径（供 systemd wrapper 使用）
  */
 
-import { startStandalone } from '../dist/standalone.js';
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
-import { join } from 'path';
-import { homedir } from 'os';
-import { createInterface } from 'readline';
+import { startStandalone } from "../dist/standalone.js";
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from "fs";
+import { join } from "path";
+import { homedir } from "os";
+import { createInterface } from "readline";
+import { execSync } from "child_process";
 
-const QIWEI_CONFIG = join(homedir(), '.config', 'opencode', 'qiwei.json');
+const QIWEI_CONFIG = join(homedir(), ".config", "opencode", "qiwei.json");
 
 async function runSetup() {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
-  const ask = (q) => new Promise(r => rl.question(q, r));
+  const ask = (q: string): Promise<string> => new Promise(r => rl.question(q, r));
 
-  console.log('\n📋 企业微信智能机器人配置向导\n');
-  console.log('请在企业微信管理后台获取以下信息：');
-  console.log('  应用管理 → 智能机器人 → 接收消息\n');
+  console.log("\n📋 企业微信智能机器人配置向导\n");
+  console.log("请在企业微信管理后台获取以下信息：");
+  console.log("  应用管理 → 智能机器人 → 接收消息\n");
 
-  const botId = await ask('机器人 ID (botId): ');
-  const secret = await ask('机器人 Secret: ');
+  const botId = await ask("机器人 ID (botId): ");
+  const secret = await ask("机器人 Secret: ");
+
+  console.log("\n可选配置（直接回车跳过）：");
+
+  const wsUrl = await ask("WebSocket 地址（私有部署，默认 wss://openws.work.weixin.qq.com）: ");
+  const sceneInput = await ask("场景值 scene（企业微信后台绑定，可选）: ");
+  const plugVersion = await ask("插件版本号 plug_version（可选）: ");
+  const opencodeUrl = await ask("OpenCode 服务地址 [http://localhost:19876]: ");
 
   rl.close();
 
-  const config = {
+  const config: any = {
     botId: botId.trim(),
     secret: secret.trim(),
-    corpId: 'placeholder',
-    corpSecret: 'placeholder',
+    corpId: "",
+    corpSecret: "",
     agentId: 1000001,
-    token: 'placeholder-token',
-    encodingAESKey: 'placeholder-aes-key-43-characters-here',
-    opencodeUrl: 'http://localhost:19876',
+    token: "",
+    encodingAESKey: "",
+    opencodeUrl: opencodeUrl.trim() || "http://localhost:19876",
     streaming: true,
     requireMention: true,
-    groupPolicy: 'open',
-    showProcess: 'tools',
+    groupPolicy: "open",
+    showProcess: "tools",
     autoApprove: true,
+    nonBlockingStream: true,
   };
 
-  mkdirSync(join(homedir(), '.config', 'opencode'), { recursive: true });
+  if (wsUrl.trim()) config.wsUrl = wsUrl.trim();
+  if (sceneInput.trim()) config.scene = parseInt(sceneInput.trim(), 10);
+  if (plugVersion.trim()) config.plugVersion = plugVersion.trim();
+
+  mkdirSync(join(homedir(), ".config", "opencode"), { recursive: true });
   writeFileSync(QIWEI_CONFIG, JSON.stringify(config, null, 2));
   console.log(`\n✅ 配置已保存到 ${QIWEI_CONFIG}`);
-  console.log('现在可以运行 opencode-qiwei start 启动桥接\n');
+  console.log("现在可以运行 opencode-qiwei start 启动桥接\n");
 }
 
 async function runDoctor() {
-  console.log('\n🔍 opencode-qiwei 连接预检\n');
+  console.log("\n🔍 opencode-qiwei 连接预检\n");
 
   if (!existsSync(QIWEI_CONFIG)) {
-    console.log('❌ 配置文件不存在');
-    console.log('   运行 opencode-qiwei setup 创建配置\n');
+    console.log("❌ 配置文件不存在");
+    console.log("   运行 opencode-qiwei setup 创建配置\n");
     process.exit(1);
   }
 
-  const config = JSON.parse(readFileSync(QIWEI_CONFIG, 'utf-8'));
+  const config = JSON.parse(readFileSync(QIWEI_CONFIG, "utf-8"));
 
   console.log(`✅ 配置文件: ${QIWEI_CONFIG}`);
   console.log(`   botId: ${config.botId}`);
   console.log(`   OpenCode: ${config.opencodeUrl}`);
+  if (config.wsUrl) console.log(`   WebSocket: ${config.wsUrl}`);
+  if (config.hooks?.onSessionCreated) console.log(`   灵魂注入: ✅ ${config.hooks.onSessionCreated}`);
 
   try {
     const res = await fetch(config.opencodeUrl);
     console.log(`✅ OpenCode 可达 (${res.status})`);
   } catch {
-    console.log('❌ OpenCode 不可达');
+    console.log("❌ OpenCode 不可达");
   }
 
   try {
-    await import('@wecom/aibot-node-sdk');
-    console.log('✅ 企业微信 SDK 已加载');
-  } catch (e) {
+    await import("@wecom/aibot-node-sdk");
+    console.log("✅ 企业微信 SDK 已加载");
+  } catch (e: any) {
     console.log(`❌ SDK 加载失败: ${e.message}`);
   }
 
-  console.log('');
+  console.log("");
+}
+
+function resolveOpencode() {
+  // 尝试多种方式找到 opencode 命令
+  try {
+    const result = execSync("which opencode 2>/dev/null || command -v opencode 2>/dev/null || echo ''", { encoding: "utf-8", timeout: 5000 }).trim();
+    if (result) { console.log(result); return; }
+  } catch {}
+
+  // npm global 路径
+  try {
+    const prefix = execSync("npm prefix -g 2>/dev/null || echo ''", { encoding: "utf-8", timeout: 5000 }).trim();
+    if (prefix && existsSync(join(prefix, "bin", "opencode"))) {
+      console.log(join(prefix, "bin", "opencode"));
+      return;
+    }
+  } catch {}
+
+  // npx
+  try {
+    const npxPath = execSync("which npx 2>/dev/null || command -v npx 2>/dev/null || echo ''", { encoding: "utf-8", timeout: 5000 }).trim();
+    if (npxPath) { console.log(npxPath + " opencode"); return; }
+  } catch {}
+
+  // fallback
+  console.log("opencode");
 }
 
 async function main() {
-  const cmd = process.argv[2] || 'start';
+  const args = process.argv.slice(2);
+
+  // --resolve-opencode 供 systemd wrapper 使用
+  if (args.includes("--resolve-opencode")) {
+    resolveOpencode();
+    return;
+  }
+
+  const cmd = args[0] || "start";
+  const daemon = args.includes("--daemon");
 
   try {
-    if (cmd === 'setup') return await runSetup();
-    if (cmd === 'doctor') return await runDoctor();
-    if (cmd === 'status') { console.log('opencode-qiwei v0.2.0'); return; }
-    if (cmd === 'start') return await startStandalone();
-    console.log('用法: opencode-qiwei <start|setup|doctor|status>');
-  } catch (err) {
-    console.error('错误:', err.message);
+    if (cmd === "setup") return await runSetup();
+    if (cmd === "doctor") return await runDoctor();
+    if (cmd === "status") { console.log("opencode-qiwei v0.3.0"); return; }
+    if (cmd === "start") return await startStandalone({ daemon });
+    console.log("用法: opencode-qiwei <start|setup|doctor|status> [--daemon] [--resolve-opencode]");
+  } catch (err: any) {
+    console.error("错误:", err.message);
     process.exit(1);
   }
 }

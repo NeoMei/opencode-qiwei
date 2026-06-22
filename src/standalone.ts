@@ -3,38 +3,64 @@
  * 企微 WSClient → 消息处理 → OpenCode → 流式回复
  */
 
-import { WSClient } from '@wecom/aibot-node-sdk';
-import type { WecomConfig } from './core/types.js';
-import { ConfigManager } from './core/config.js';
-import { createLogger } from './core/logger.js';
-import { SessionManager } from './core/session-manager.js';
-import { MessageHandler } from './core/message-handler.js';
-import { OpenCodeClient } from './opencode/client.js';
-import { OpenCodeEventHandler } from './opencode/event-handler.js';
+import { WSClient } from "@wecom/aibot-node-sdk";
+import type { WecomConfig } from "./core/types.js";
+import { ConfigManager } from "./core/config.js";
+import { createLogger } from "./core/logger.js";
+import { SessionManager } from "./core/session-manager.js";
+import { MessageHandler } from "./core/message-handler.js";
+import { HookManager } from "./core/hook-manager.js";
+import { OpenCodeClient } from "./opencode/client.js";
+import { OpenCodeEventHandler } from "./opencode/event-handler.js";
+import { startStatusWriter } from "./core/daemon.js";
 
-const log = createLogger('Standalone');
+const log = createLogger("Standalone");
 
-export async function startStandalone(options: { configPath?: string } = {}) {
-  console.log('🚀 启动 OpenCode 企业微信桥接\n');
+export interface StartStandaloneOptions {
+  configPath?: string;
+  daemon?: boolean;
+}
+
+export async function startStandalone(options: StartStandaloneOptions = {}) {
+  console.log("🚀 启动 OpenCode 企业微信桥接\n");
 
   // 1. 加载配置
   const configManager = new ConfigManager(options.configPath);
   const config = configManager.load();
   console.log(`   Bot ID: ${config.botId}`);
   console.log(`   OpenCode: ${config.opencodeUrl}`);
-  console.log(`   流式: ${config.streaming ? '✅' : '❌'}`);
-  console.log(`   自动授权: ${config.autoApprove ? '✅' : '❌'}\n`);
+  console.log(`   流式: ${config.streaming ? "✅" : "❌"}`);
+  console.log(`   自动授权: ${config.autoApprove ? "✅" : "❌"}`);
+  if (config.hooks?.onSessionCreated) {
+    console.log(`   灵魂注入: ✅ onSessionCreated → ${config.hooks.onSessionCreated}`);
+  }
+  console.log("");
 
   // 2. 连接 OpenCode
   const opencode = new OpenCodeClient({ baseUrl: config.opencodeUrl });
-  try { await opencode.listSessions(); console.log('✅ OpenCode 已连接\n'); }
-  catch { log.warn('OpenCode 未响应'); }
+  try { await opencode.listSessions(); console.log("✅ OpenCode 已连接\n"); }
+  catch { log.warn("OpenCode 未响应"); }
 
-  // 3. 初始化
-  const sessionManager = new SessionManager();
+  // 3. 初始化 HookManager（魂器集成）
+  let hookManager: HookManager | undefined;
+  if (config.hooks) {
+    // 从 hooks 脚本路径推导项目目录
+    const onSessionCreated = config.hooks.onSessionCreated;
+    const projectDir = onSessionCreated
+      ? (onSessionCreated.startsWith("/") ? onSessionCreated.replace(/\/connectors\/qiwei\/hooks\/.*$/, "") : process.cwd())
+      : process.cwd();
+    hookManager = new HookManager(config.hooks, projectDir);
+    console.log("🪝 魂器 hooks: 已启用\n");
+  }
 
-  // 4. 企微 WebSocket
-  console.log('📡 连接企业微信 WebSocket...');
+  // 4. 初始化会话管理器
+  const sessionManager = new SessionManager({
+    hookManager,
+    opencodeUrl: config.opencodeUrl,
+  });
+
+  // 5. 企微 WebSocket
+  console.log("📡 连接企业微信 WebSocket...");
   const wsClientOptions: any = {
     botId: config.botId,
     secret: config.secret,
@@ -44,11 +70,9 @@ export async function startStandalone(options: { configPath?: string } = {}) {
     heartbeatInterval: 30000,
     requestTimeout: config.requestTimeout ?? 10000,
   };
-  // 私有部署自定义 WebSocket 地址
   if (config.wsUrl) {
     wsClientOptions.wsUrl = config.wsUrl;
   }
-  // 企业微信后台可能要求 scene 和 plug_version 才能通过认证
   if (config.scene !== undefined) {
     wsClientOptions.scene = config.scene;
   }
@@ -57,77 +81,84 @@ export async function startStandalone(options: { configPath?: string } = {}) {
   }
   const wsClient = new WSClient(wsClientOptions);
 
-  // 5. 消息处理
+  // 6. 消息处理
   const messageHandler = new MessageHandler(config, sessionManager, wsClient, opencode);
 
-  // 6. SSE 事件 → 流式推送
+  // 7. SSE 事件 → 流式推送
   let eventHandler: OpenCodeEventHandler | undefined;
   if (config.streaming) {
-    eventHandler = new OpenCodeEventHandler(sessionManager, messageHandler, config.opencodeUrl, config.autoApprove, opencode);
+    eventHandler = new OpenCodeEventHandler(sessionManager, messageHandler, config.opencodeUrl, config.autoApprove, opencode, hookManager);
 
-    // 启动 SSE 监听（带自动重连）
     opencode.subscribeEvents().then(stream => {
-      eventHandler!.start(stream).catch(err => log.error('SSE error', { err }));
+      eventHandler!.start(stream).catch(err => log.error("SSE error", { err }));
     }).catch(err => {
-      log.warn('SSE 初始连接失败，event handler 将自动重试', { err });
-      // 即使初始连接失败，也启动 event handler，让它自己重连
+      log.warn("SSE 初始连接失败，event handler 将自动重试", { err });
       eventHandler!.start(new ReadableStream()).catch(() => {});
     });
   }
 
-  // 7. 消息监听
-  wsClient.on('message.text', frame => messageHandler.handleMessage(frame).catch(e => log.error('text')));
-  wsClient.on('message.image', frame => messageHandler.handleImageMessage(frame).catch(e => log.error('image')));
-  wsClient.on('message.mixed', frame => messageHandler.handleMixedMessage(frame).catch(e => log.error('mixed')));
-  wsClient.on('message.voice', frame => messageHandler.handleVoiceMessage(frame).catch(e => log.error('voice')));
-  wsClient.on('message.file', frame => messageHandler.handleFileMessage(frame).catch(e => log.error('file')));
-  wsClient.on('message.video', frame => messageHandler.handleVideoMessage(frame).catch(e => log.error('video')));
+  // 8. 消息监听
+  wsClient.on("message.text", frame => messageHandler.handleMessage(frame).catch(e => log.error("text")));
+  wsClient.on("message.image", frame => messageHandler.handleImageMessage(frame).catch(e => log.error("image")));
+  wsClient.on("message.mixed", frame => messageHandler.handleMixedMessage(frame).catch(e => log.error("mixed")));
+  wsClient.on("message.voice", frame => messageHandler.handleVoiceMessage(frame).catch(e => log.error("voice")));
+  wsClient.on("message.file", frame => messageHandler.handleFileMessage(frame).catch(e => log.error("file")));
+  wsClient.on("message.video", frame => messageHandler.handleVideoMessage(frame).catch(e => log.error("video")));
 
-  // 事件回调
-  wsClient.on('event.enter_chat', frame => messageHandler.handleEnterChat(frame).catch(e => log.error('enter')));
-  wsClient.on('event.template_card_event', frame => messageHandler.handleCardEvent(frame).catch(e => log.error('card')));
-  wsClient.on('event.feedback_event', frame => {
+  wsClient.on("event.enter_chat", frame => messageHandler.handleEnterChat(frame).catch(e => log.error("enter")));
+  wsClient.on("event.template_card_event", frame => messageHandler.handleCardEvent(frame).catch(e => log.error("card")));
+  wsClient.on("event.feedback_event", frame => {
     const userid = frame.body?.from?.userid;
     log.info(`💬 用户反馈: ${userid}`);
   });
-  wsClient.on('event.disconnected_event', frame => {
-    log.warn('🔌 服务端要求断开（可能有多端登录），SDK 将自动处理');
+  wsClient.on("event.disconnected_event", frame => {
+    log.warn("🔌 服务端要求断开（可能有多端登录），SDK 将自动处理");
   });
 
-  wsClient.on('connected', () => log.info('🔗 WebSocket 已连接'));
-  wsClient.on('authenticated', () => console.log('✅ 企业微信认证成功\n'));
-  wsClient.on('disconnected', reason => log.warn(`🔌 断开: ${reason}`));
-  wsClient.on('reconnecting', attempt => log.info(`🔄 重连中 (第 ${attempt} 次)...`));
-  wsClient.on('error', err => log.error(`WebSocket 错误: ${err.message}`));
+  wsClient.on("connected", () => log.info("🔗 WebSocket 已连接"));
+  wsClient.on("authenticated", () => console.log("✅ 企业微信认证成功\n"));
+  wsClient.on("disconnected", reason => log.warn(`🔌 断开: ${reason}`));
+  wsClient.on("reconnecting", attempt => log.info(`🔄 重连中 (第 ${attempt} 次)...`));
+  wsClient.on("error", err => log.error(`WebSocket 错误: ${err.message}`));
 
   wsClient.connect();
 
-  // 8. 状态
-  console.log('╔════════════════════════════════════════════════╗');
-  console.log('║     OpenCode 企业微信桥接 运行中              ║');
-  console.log('╠════════════════════════════════════════════════╣');
+  // 9. 状态
+  console.log("╔════════════════════════════════════════════════╗");
+  console.log("║     OpenCode 企业微信桥接 运行中              ║");
+  console.log("╠════════════════════════════════════════════════╣");
   console.log(`║  OpenCode: ${config.opencodeUrl.padEnd(36)} ║`);
-  console.log(`║  流式:     ${(config.streaming ? 'Markdown 实时推送' : '禁用').padEnd(36)} ║`);
-  console.log('╚════════════════════════════════════════════════╝\n');
+  console.log(`║  流式:     ${(config.streaming ? "Markdown 实时推送" : "禁用").padEnd(36)} ║`);
+  if (hookManager) console.log(`║  魂器:     ${"灵魂注入已启用".padEnd(36)} ║`);
+  console.log("╚════════════════════════════════════════════════╝\n");
 
-  // 9. 全局错误处理（防止未捕获异常导致进程崩溃）
-  process.on('uncaughtException', (err) => {
-    log.error('未捕获的异常', { err: err.message, stack: err.stack });
-    // 不立即退出，给日志写入时间
+  // 10. Daemon 模式 — 写入状态文件供 systemd 监控
+  let stopStatusWriter: (() => void) | undefined;
+  if (options.daemon) {
+    stopStatusWriter = startStatusWriter({
+      isQiweiConnected: () => true, // WebSocket 由 SDK 内部管理
+      getOpencodeUrl: () => config.opencodeUrl,
+    });
+    console.log("📝 Daemon 模式: 状态文件已启用\n");
+  }
+
+  // 11. 全局错误处理
+  process.on("uncaughtException", (err) => {
+    log.error("未捕获的异常", { err: err.message, stack: err.stack });
     setTimeout(() => process.exit(1), 1000);
   });
-  process.on('unhandledRejection', (reason, promise) => {
-    log.error('未处理的 Promise 拒绝', { reason });
+  process.on("unhandledRejection", (reason, promise) => {
+    log.error("未处理的 Promise 拒绝", { reason });
   });
 
-  // 10. 退出
+  // 12. 退出
   const cleanup = () => {
-    log.info('正在关闭连接...');
+    log.info("正在关闭连接...");
     wsClient.disconnect();
     eventHandler?.stop();
-    // 给清理操作一点时间，然后退出
+    stopStatusWriter?.();
     setTimeout(() => process.exit(0), 500);
   };
-  process.on('SIGINT', cleanup);
-  process.on('SIGTERM', cleanup);
+  process.on("SIGINT", cleanup);
+  process.on("SIGTERM", cleanup);
 }

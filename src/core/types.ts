@@ -21,11 +21,11 @@ export interface WecomConfig {
   /** 是否需要 @ 才回复 */
   requireMention: boolean;
   /** 群聊策略 */
-  groupPolicy: 'open' | 'allowlist' | 'disabled';
+  groupPolicy: "open" | "allowlist" | "disabled";
   /** 白名单 */
   allowlist?: string[];
   /** 显示工具执行状态 */
-  showProcess?: 'none' | 'tools' | 'thinking' | 'full';
+  showProcess?: "none" | "tools" | "thinking" | "full";
   /** 自动批准权限 */
   autoApprove?: boolean;
   /** 场景值（企业微信后台绑定的 scene，可选） */
@@ -40,6 +40,16 @@ export interface WecomConfig {
   requestTimeout?: number;
   /** 是否启用非阻塞流式推送（避免中间帧积压，默认 true） */
   nonBlockingStream?: boolean;
+  /** Hook 脚本配置 */
+  hooks?: HookConfig;
+}
+
+/** Hook 配置 */
+export interface HookConfig {
+  /** Session 创建时执行的脚本路径。通过 HOOK_SESSION_ID 环境变量接收 sessionId。 */
+  onSessionCreated?: string;
+  /** Session idle 时（上下文压缩后）执行的脚本路径。通过 HOOK_SESSION_ID 环境变量接收 sessionId。 */
+  onSessionIdle?: string;
 }
 
 /** 企微消息 */
@@ -79,5 +89,5 @@ export interface PendingQuestion {
 
 /** 挂起的交互 */
 export type PendingInteraction =
-  | { kind: 'permission'; data: PendingPermission }
-  | { kind: 'question'; data: PendingQuestion };
+  | { kind: "permission"; data: PendingPermission }
+  | { kind: "question"; data: PendingQuestion };

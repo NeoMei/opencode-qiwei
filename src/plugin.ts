@@ -6,15 +6,16 @@
  *   "plugin": ["@neomei/opencode-qiwei"]
  */
 
-import { WSClient } from '@wecom/aibot-node-sdk';
-import { ConfigManager } from './core/config.js';
-import { SessionManager } from './core/session-manager.js';
-import { MessageHandler } from './core/message-handler.js';
-import { OpenCodeClient } from './opencode/client.js';
-import { OpenCodeEventHandler } from './opencode/event-handler.js';
-import { createLogger } from './core/logger.js';
+import { WSClient } from "@wecom/aibot-node-sdk";
+import { ConfigManager } from "./core/config.js";
+import { SessionManager } from "./core/session-manager.js";
+import { MessageHandler } from "./core/message-handler.js";
+import { HookManager } from "./core/hook-manager.js";
+import { OpenCodeClient } from "./opencode/client.js";
+import { OpenCodeEventHandler } from "./opencode/event-handler.js";
+import { createLogger } from "./core/logger.js";
 
-const log = createLogger('Plugin');
+const log = createLogger("Plugin");
 
 export default function QiweiPlugin(_ctx: any) {
   let wsClient: WSClient | undefined;
@@ -22,8 +23,8 @@ export default function QiweiPlugin(_ctx: any) {
   let cleanup: (() => void) | undefined;
 
   return {
-    name: 'opencode-qiwei',
-    version: '0.2.0',
+    name: "opencode-qiwei",
+    version: "0.2.0",
 
     async start() {
       try {
@@ -31,7 +32,21 @@ export default function QiweiPlugin(_ctx: any) {
         const config = configManager.load();
 
         const opencode = new OpenCodeClient({ baseUrl: config.opencodeUrl });
-        const sessionManager = new SessionManager();
+
+        // 初始化 HookManager（魂器集成）
+        let hookManager: HookManager | undefined;
+        if (config.hooks) {
+          const onSessionCreated = config.hooks.onSessionCreated;
+          const projectDir = onSessionCreated
+            ? (onSessionCreated.startsWith("/") ? onSessionCreated.replace(/\/connectors\/qiwei\/hooks\/.*$/, "") : process.cwd())
+            : process.cwd();
+          hookManager = new HookManager(config.hooks, projectDir);
+        }
+
+        const sessionManager = new SessionManager({
+          hookManager,
+          opencodeUrl: config.opencodeUrl,
+        });
 
         const wsClientOptions: any = {
           botId: config.botId,
@@ -56,41 +71,43 @@ export default function QiweiPlugin(_ctx: any) {
         const messageHandler = new MessageHandler(config, sessionManager, wsClient, opencode);
 
         if (config.streaming) {
-          eventHandler = new OpenCodeEventHandler(sessionManager, messageHandler, config.opencodeUrl, config.autoApprove, opencode);
+          eventHandler = new OpenCodeEventHandler(
+            sessionManager, messageHandler, config.opencodeUrl, config.autoApprove, opencode, hookManager
+          );
           opencode.subscribeEvents().then(s => eventHandler!.start(s)).catch(() => {});
         }
 
         // 消息事件
-        wsClient.on('message.text', f => messageHandler.handleMessage(f).catch(e => log.error('text', e)));
-        wsClient.on('message.image', f => messageHandler.handleImageMessage(f).catch(e => log.error('image', e)));
-        wsClient.on('message.mixed', f => messageHandler.handleMixedMessage(f).catch(e => log.error('mixed', e)));
-        wsClient.on('message.voice', f => messageHandler.handleVoiceMessage(f).catch(e => log.error('voice', e)));
-        wsClient.on('message.file', f => messageHandler.handleFileMessage(f).catch(e => log.error('file', e)));
-        wsClient.on('message.video', f => messageHandler.handleVideoMessage(f).catch(e => log.error('video', e)));
+        wsClient.on("message.text", f => messageHandler.handleMessage(f).catch(e => log.error("text", e)));
+        wsClient.on("message.image", f => messageHandler.handleImageMessage(f).catch(e => log.error("image", e)));
+        wsClient.on("message.mixed", f => messageHandler.handleMixedMessage(f).catch(e => log.error("mixed", e)));
+        wsClient.on("message.voice", f => messageHandler.handleVoiceMessage(f).catch(e => log.error("voice", e)));
+        wsClient.on("message.file", f => messageHandler.handleFileMessage(f).catch(e => log.error("file", e)));
+        wsClient.on("message.video", f => messageHandler.handleVideoMessage(f).catch(e => log.error("video", e)));
 
         // 事件回调
-        wsClient.on('event.enter_chat', f => messageHandler.handleEnterChat(f).catch(e => log.error('enter', e)));
-        wsClient.on('event.template_card_event', f => messageHandler.handleCardEvent(f).catch(e => log.error('card', e)));
-        wsClient.on('event.feedback_event', f => {
+        wsClient.on("event.enter_chat", f => messageHandler.handleEnterChat(f).catch(e => log.error("enter", e)));
+        wsClient.on("event.template_card_event", f => messageHandler.handleCardEvent(f).catch(e => log.error("card", e)));
+        wsClient.on("event.feedback_event", f => {
           const userid = f.body?.from?.userid;
           log.info(`💬 用户反馈: ${userid}`);
         });
-        wsClient.on('event.disconnected_event', f => {
-          log.warn('🔌 服务端要求断开（可能有多端登录）');
+        wsClient.on("event.disconnected_event", f => {
+          log.warn("🔌 服务端要求断开（可能有多端登录）");
         });
 
         wsClient.connect();
-        log.info('插件已启动');
+        log.info("插件已启动");
 
         cleanup = () => { wsClient?.disconnect(); eventHandler?.stop(); };
       } catch (err) {
-        log.error('插件启动失败', { err });
+        log.error("插件启动失败", { err });
       }
     },
 
     async stop() {
       cleanup?.();
-      log.info('插件已停止');
+      log.info("插件已停止");
     },
   };
 }
