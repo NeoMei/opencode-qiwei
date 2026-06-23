@@ -1,6 +1,6 @@
 {
   "name": "@neomei/opencode-qiwei",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "OpenCode 企业微信桥接 — 让 OpenCode 接入企业微信",
   "type": "module",
   "main": "dist/index.js",
@@ -40,5 +40,8 @@
   "devDependencies": {
     "@types/node": "^20.19.41",
     "typescript": "^5.9.3"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }

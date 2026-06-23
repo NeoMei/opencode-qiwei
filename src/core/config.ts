@@ -14,7 +14,7 @@ const WecomConfigSchema = z.object({
   secret: z.string().min(1),
   corpId: z.string().optional().default(""),
   corpSecret: z.string().optional().default(""),
-  agentId: z.number().int().positive().optional().default(1000001),
+  agentId: z.number().int().positive().optional(),
   token: z.string().optional().default(""),
   encodingAESKey: z.string().optional().default(""),
   opencodeUrl: z.string().url().default("http://localhost:19876"),

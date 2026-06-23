@@ -11,11 +11,11 @@
  */
 
 import { startStandalone } from "../dist/standalone.js";
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from "fs";
-import { join } from "path";
-import { homedir } from "os";
-import { createInterface } from "readline";
-import { execSync } from "child_process";
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { homedir } from "node:os";
+import { createInterface } from "node:readline";
+import { execSync } from "node:child_process";
 
 const QIWEI_CONFIG = join(homedir(), ".config", "opencode", "qiwei.json");
 
@@ -44,7 +44,6 @@ async function runSetup() {
     secret: secret.trim(),
     corpId: "",
     corpSecret: "",
-    agentId: 1000001,
     token: "",
     encodingAESKey: "",
     opencodeUrl: opencodeUrl.trim() || "http://localhost:19876",
@@ -57,7 +56,8 @@ async function runSetup() {
   };
 
   if (wsUrl.trim()) config.wsUrl = wsUrl.trim();
-  if (sceneInput.trim()) config.scene = parseInt(sceneInput.trim(), 10);
+  const sceneVal = parseInt(sceneInput.trim(), 10);
+  if (sceneInput.trim() && !isNaN(sceneVal)) config.scene = sceneVal;
   if (plugVersion.trim()) config.plugVersion = plugVersion.trim();
 
   mkdirSync(join(homedir(), ".config", "opencode"), { recursive: true });
@@ -101,29 +101,49 @@ async function runDoctor() {
 }
 
 function resolveOpencode() {
-  // 尝试多种方式找到 opencode 命令
-  try {
-    const result = execSync("which opencode 2>/dev/null || command -v opencode 2>/dev/null || echo ''", { encoding: "utf-8", timeout: 5000 }).trim();
-    if (result) { console.log(result); return; }
-  } catch {}
+  const isWin = process.platform === "win32";
+
+  // Windows: where opencode
+  if (isWin) {
+    try {
+      const result = execSync("where opencode 2>nul", { encoding: "utf-8", timeout: 5000 }).trim();
+      if (result) { console.log(result.split("\n")[0]); return; }
+    } catch {}
+  } else {
+    // Unix: which / command -v
+    try {
+      const result = execSync("which opencode 2>/dev/null || command -v opencode 2>/dev/null || echo ''", { encoding: "utf-8", timeout: 5000 }).trim();
+      if (result) { console.log(result); return; }
+    } catch {}
+  }
 
   // npm global 路径
   try {
-    const prefix = execSync("npm prefix -g 2>/dev/null || echo ''", { encoding: "utf-8", timeout: 5000 }).trim();
-    if (prefix && existsSync(join(prefix, "bin", "opencode"))) {
-      console.log(join(prefix, "bin", "opencode"));
+    const prefixCmd = isWin ? "npm prefix -g" : "npm prefix -g";
+    const prefix = execSync(prefixCmd, { encoding: "utf-8", timeout: 5000 }).trim();
+    const binDir = isWin ? prefix : join(prefix, "bin");
+    const binPath = isWin ? join(binDir, "opencode.cmd") : join(binDir, "opencode");
+    if (prefix && existsSync(binPath)) {
+      console.log(binPath);
       return;
     }
   } catch {}
 
   // npx
-  try {
-    const npxPath = execSync("which npx 2>/dev/null || command -v npx 2>/dev/null || echo ''", { encoding: "utf-8", timeout: 5000 }).trim();
-    if (npxPath) { console.log(npxPath + " opencode"); return; }
-  } catch {}
+  if (isWin) {
+    try {
+      const npxResult = execSync("where npx 2>nul", { encoding: "utf-8", timeout: 5000 }).trim();
+      if (npxResult) { console.log(npxResult.split("\n")[0] + " opencode"); return; }
+    } catch {}
+  } else {
+    try {
+      const npxPath = execSync("which npx 2>/dev/null || command -v npx 2>/dev/null || echo ''", { encoding: "utf-8", timeout: 5000 }).trim();
+      if (npxPath) { console.log(npxPath + " opencode"); return; }
+    } catch {}
+  }
 
   // fallback
-  console.log("opencode");
+  console.log(isWin ? "opencode.cmd" : "opencode");
 }
 
 async function main() {
@@ -143,7 +163,18 @@ async function main() {
     if (cmd === "doctor") return await runDoctor();
     if (cmd === "status") { console.log("opencode-qiwei v0.3.0"); return; }
     if (cmd === "start") return await startStandalone({ daemon });
-    console.log("用法: opencode-qiwei <start|setup|doctor|status> [--daemon] [--resolve-opencode]");
+    if (cmd === "stop") {
+      // Graceful stop: kill the daemon process
+      const { execSync } = await import("node:child_process");
+      if (process.platform === "win32") {
+        console.log("Windows 请通过任务管理器或 Ctrl+C 停止进程");
+      } else {
+        try { execSync('pkill -f "opencode-qiwei start" || true', { stdio: "ignore" }); } catch {}
+        console.log("已发送停止信号");
+      }
+      return;
+    }
+    console.log("用法: opencode-qiwei <start|setup|doctor|status|stop> [--daemon] [--resolve-opencode]");
   } catch (err: any) {
     console.error("错误:", err.message);
     process.exit(1);

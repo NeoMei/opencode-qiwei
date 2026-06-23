@@ -7,9 +7,20 @@
 
 import { writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { homedir } from "node:os";
+import { homedir, platform } from "node:os";
 
-const STATUS_DIR = join(homedir(), ".local", "state", "opencode-qiwei");
+function getStatusDir(): string {
+  const home = homedir();
+  if (platform() === "win32") {
+    return join(process.env.LOCALAPPDATA || join(home, "AppData", "Local"), "opencode-qiwei");
+  }
+  if (platform() === "darwin") {
+    return join(home, "Library", "Application Support", "opencode-qiwei");
+  }
+  return join(home, ".local", "state", "opencode-qiwei");
+}
+
+const STATUS_DIR = getStatusDir();
 const STATUS_FILE = join(STATUS_DIR, "status.json");
 
 export interface StatusWriterOptions {

@@ -13,6 +13,7 @@ import { MessageHandler } from "./core/message-handler.js";
 import { HookManager } from "./core/hook-manager.js";
 import { OpenCodeClient } from "./opencode/client.js";
 import { OpenCodeEventHandler } from "./opencode/event-handler.js";
+import { isAbsolute } from "node:path";
 import { createLogger } from "./core/logger.js";
 
 const log = createLogger("Plugin");
@@ -38,7 +39,7 @@ export default function QiweiPlugin(_ctx: any) {
         if (config.hooks) {
           const onSessionCreated = config.hooks.onSessionCreated;
           const projectDir = onSessionCreated
-            ? (onSessionCreated.startsWith("/") ? onSessionCreated.replace(/\/connectors\/qiwei\/hooks\/.*$/, "") : process.cwd())
+            ? (isAbsolute(onSessionCreated) ? onSessionCreated.replace(/[\/]connectors[\/]qiwei[\/]hooks[\/].*$/, "") : process.cwd())
             : process.cwd();
           hookManager = new HookManager(config.hooks, projectDir);
         }
@@ -74,7 +75,7 @@ export default function QiweiPlugin(_ctx: any) {
           eventHandler = new OpenCodeEventHandler(
             sessionManager, messageHandler, config.opencodeUrl, config.autoApprove, opencode, hookManager
           );
-          opencode.subscribeEvents().then(s => eventHandler!.start(s)).catch(() => {});
+          opencode.subscribeEvents().then(s => eventHandler!.start(s)).catch(err => log.warn('SSE 连接失败，将自动重试', { err }));
         }
 
         // 消息事件

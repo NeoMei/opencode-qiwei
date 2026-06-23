@@ -12,6 +12,7 @@ import { MessageHandler } from "./core/message-handler.js";
 import { HookManager } from "./core/hook-manager.js";
 import { OpenCodeClient } from "./opencode/client.js";
 import { OpenCodeEventHandler } from "./opencode/event-handler.js";
+import { isAbsolute } from "node:path";
 import { startStatusWriter } from "./core/daemon.js";
 
 const log = createLogger("Standalone");
@@ -47,7 +48,7 @@ export async function startStandalone(options: StartStandaloneOptions = {}) {
     // 从 hooks 脚本路径推导项目目录
     const onSessionCreated = config.hooks.onSessionCreated;
     const projectDir = onSessionCreated
-      ? (onSessionCreated.startsWith("/") ? onSessionCreated.replace(/\/connectors\/qiwei\/hooks\/.*$/, "") : process.cwd())
+      ? (isAbsolute(onSessionCreated) ? onSessionCreated.replace(/[\/]connectors[\/]qiwei[\/]hooks[\/].*$/, "") : process.cwd())
       : process.cwd();
     hookManager = new HookManager(config.hooks, projectDir);
     console.log("🪝 魂器 hooks: 已启用\n");
@@ -65,7 +66,7 @@ export async function startStandalone(options: StartStandaloneOptions = {}) {
     botId: config.botId,
     secret: config.secret,
     reconnectInterval: 2000,
-    maxReconnectAttempts: -1,
+    maxReconnectAttempts: 100,  // ~3 min total; service manager handles restarts
     maxAuthFailureAttempts: config.maxAuthFailureAttempts ?? 5,
     heartbeatInterval: 30000,
     requestTimeout: config.requestTimeout ?? 10000,
@@ -92,21 +93,20 @@ export async function startStandalone(options: StartStandaloneOptions = {}) {
     opencode.subscribeEvents().then(stream => {
       eventHandler!.start(stream).catch(err => log.error("SSE error", { err }));
     }).catch(err => {
-      log.warn("SSE 初始连接失败，event handler 将自动重试", { err });
-      eventHandler!.start(new ReadableStream()).catch(() => {});
+      log.warn("SSE 连接失败，流式推送将不可用。Event handler 将自动重试。", { err });
     });
   }
 
   // 8. 消息监听
-  wsClient.on("message.text", frame => messageHandler.handleMessage(frame).catch(e => log.error("text")));
-  wsClient.on("message.image", frame => messageHandler.handleImageMessage(frame).catch(e => log.error("image")));
-  wsClient.on("message.mixed", frame => messageHandler.handleMixedMessage(frame).catch(e => log.error("mixed")));
-  wsClient.on("message.voice", frame => messageHandler.handleVoiceMessage(frame).catch(e => log.error("voice")));
-  wsClient.on("message.file", frame => messageHandler.handleFileMessage(frame).catch(e => log.error("file")));
-  wsClient.on("message.video", frame => messageHandler.handleVideoMessage(frame).catch(e => log.error("video")));
+  wsClient.on("message.text", frame => messageHandler.handleMessage(frame).catch(e => log.error("text", { err: e })));
+  wsClient.on("message.image", frame => messageHandler.handleImageMessage(frame).catch(e => log.error("image", { err: e })));
+  wsClient.on("message.mixed", frame => messageHandler.handleMixedMessage(frame).catch(e => log.error("mixed", { err: e })));
+  wsClient.on("message.voice", frame => messageHandler.handleVoiceMessage(frame).catch(e => log.error("voice", { err: e })));
+  wsClient.on("message.file", frame => messageHandler.handleFileMessage(frame).catch(e => log.error("file", { err: e })));
+  wsClient.on("message.video", frame => messageHandler.handleVideoMessage(frame).catch(e => log.error("video", { err: e })));
 
-  wsClient.on("event.enter_chat", frame => messageHandler.handleEnterChat(frame).catch(e => log.error("enter")));
-  wsClient.on("event.template_card_event", frame => messageHandler.handleCardEvent(frame).catch(e => log.error("card")));
+  wsClient.on("event.enter_chat", frame => messageHandler.handleEnterChat(frame).catch(e => log.error("enter", { err: e })));
+  wsClient.on("event.template_card_event", frame => messageHandler.handleCardEvent(frame).catch(e => log.error("card", { err: e })));
   wsClient.on("event.feedback_event", frame => {
     const userid = frame.body?.from?.userid;
     log.info(`💬 用户反馈: ${userid}`);
@@ -116,10 +116,14 @@ export async function startStandalone(options: StartStandaloneOptions = {}) {
   });
 
   wsClient.on("connected", () => log.info("🔗 WebSocket 已连接"));
-  wsClient.on("authenticated", () => console.log("✅ 企业微信认证成功\n"));
   wsClient.on("disconnected", reason => log.warn(`🔌 断开: ${reason}`));
   wsClient.on("reconnecting", attempt => log.info(`🔄 重连中 (第 ${attempt} 次)...`));
   wsClient.on("error", err => log.error(`WebSocket 错误: ${err.message}`));
+
+  // Track actual connection state from SDK events
+  let qiweiConnected = false;
+  wsClient.on("authenticated", () => { qiweiConnected = true; console.log("✅ 企业微信认证成功\n"); });
+  wsClient.on("disconnected", reason => { qiweiConnected = false; log.warn(`🔌 断开: ${reason}`); });
 
   wsClient.connect();
 
@@ -136,7 +140,7 @@ export async function startStandalone(options: StartStandaloneOptions = {}) {
   let stopStatusWriter: (() => void) | undefined;
   if (options.daemon) {
     stopStatusWriter = startStatusWriter({
-      isQiweiConnected: () => true, // WebSocket 由 SDK 内部管理
+      isQiweiConnected: () => qiweiConnected,
       getOpencodeUrl: () => config.opencodeUrl,
     });
     console.log("📝 Daemon 模式: 状态文件已启用\n");
@@ -145,6 +149,7 @@ export async function startStandalone(options: StartStandaloneOptions = {}) {
   // 11. 全局错误处理
   process.on("uncaughtException", (err) => {
     log.error("未捕获的异常", { err: err.message, stack: err.stack });
+    cleanup();
     setTimeout(() => process.exit(1), 1000);
   });
   process.on("unhandledRejection", (reason, promise) => {
@@ -152,7 +157,10 @@ export async function startStandalone(options: StartStandaloneOptions = {}) {
   });
 
   // 12. 退出
+  let cleaningUp = false;
   const cleanup = () => {
+    if (cleaningUp) return;
+    cleaningUp = true;
     log.info("正在关闭连接...");
     wsClient.disconnect();
     eventHandler?.stop();

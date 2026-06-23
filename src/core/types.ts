@@ -9,7 +9,7 @@ export interface WecomConfig {
   /** 应用Secret (corpSecret) */
   corpSecret: string;
   /** 应用AgentId */
-  agentId: number;
+  agentId?: number;
   /** Token（回调验证） */
   token: string;
   /** EncodingAESKey（消息加解密, 43字符） */

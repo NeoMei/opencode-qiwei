@@ -21,6 +21,56 @@ export class MessageHandler {
     private opencode: OpenCodeClient,
   ) {}
 
+  /** 处理 restart 命令（跨平台进程管理） */
+  async handleRestartCommand(chatId: string, target = "serve"): Promise<void> {
+    const { spawn, execSync } = await import("node:child_process");
+    const isWin = process.platform === "win32";
+
+    try {
+      const opencodePort = new URL(this.config.opencodeUrl).port || "19876";
+      if (target === "serve" || target === "all") {
+        if (isWin) {
+          try {
+            const out = execSync(`netstat -ano | findstr :${opencodePort}`, { encoding: "utf8" });
+            for (const ln of out.split("\n")) {
+              if (!ln.includes("LISTENING")) continue;
+              // Extract PID: netstat -ano format is "Proto LocalAddr ForeignAddr State PID"
+              const parts = ln.trim().split(/\s+/);
+              const pid = parts[parts.length - 1];
+              if (pid && /^\d+$/.test(pid)) execSync(`taskkill /PID ${pid} /F`, { stdio: "ignore" });
+            }
+          } catch {}
+        } else {
+          try { execSync(`lsof -ti :${opencodePort} | xargs kill -9 2>/dev/null || true`, { stdio: "ignore" }); } catch {}
+        }
+        await new Promise(r => setTimeout(r, 1000));
+        const cmd = isWin ? "opencode.cmd" : "opencode";
+        const serveChild = spawn(cmd, ["serve", "--port", opencodePort], { detached: true, stdio: "ignore" });
+        serveChild.unref();
+        log.info(`OpenCode 服务已重启`);
+      }
+
+      if (target === "feishu" || target === "qiwei" || target === "all") {
+        // Self-restart: spawn new process, exit current
+        // Filter out daemon/restart flags to avoid restart loops
+        const filteredArgs = process.argv.slice(1).filter(
+          a => a !== '--daemon' && a !== '-d' && !a.startsWith('--restart')
+        );
+        const child = spawn(process.execPath, filteredArgs, {
+          detached: true, stdio: "ignore",
+          env: { ...process.env, QIWEI_RESTARTED: "1" },
+        });
+        child.unref();
+        log.info(`企微桥接已重启`);
+        // Disconnect before yielding to new process
+        try { this.wsClient.disconnect(); } catch {}
+        setTimeout(() => process.exit(0), 500);
+      }
+    } catch (err: any) {
+      log.error("重启失败", { err: err.message });
+    }
+  }
+
   /** 处理文本消息 */
   async handleMessage(frame: WsFrame<TextMessage>) {
     const msg = frame.body!;
@@ -29,6 +79,22 @@ export class MessageHandler {
     const text = msg.text?.content || '';
 
     if (!text.trim()) return;
+
+    // 系统命令处理
+    const trimmed = text.trim().toLowerCase();
+    if (trimmed === "/restart" || trimmed === "/restart serve") {
+      await this.handleRestartCommand(chatId, "serve");
+      return;
+    }
+    if (trimmed === "/restart qiwei") {
+      await this.handleRestartCommand(chatId, "qiwei");
+      return;
+    }
+    if (trimmed === "/restart all") {
+      await this.handleRestartCommand(chatId, "all");
+      return;
+    }
+
     log.info(`📩 ${chatId}(${chatType}): "${text.slice(0, 80)}"`);
 
     const session = this.sessionManager.getByChatId(chatId);
@@ -64,6 +130,8 @@ export class MessageHandler {
         const oc = await this.opencode.createSession(`企微-${chatId.slice(0, 8)}`);
         newSession.opencodeId = oc.id;
         this.sessionManager.setOpenCodeId(newSession.id, oc.id);
+        // 灵魂注入 hook — 必须在 OpenCode session 创建后、sendPrompt 之前完成
+        await this.sessionManager.fireOnSessionCreated(newSession.id, oc.id);
       } catch (err) {
         log.error('创建 OpenCode 会话失败', { err });
         await this.wsClient.replyStream(frame, `e_${Date.now()}`, '服务暂时不可用，请稍后再试 😢', true);

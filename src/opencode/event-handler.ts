@@ -85,6 +85,8 @@ export class OpenCodeEventHandler {
         if (done) break;
 
         buffer += decoder.decode(value, { stream: true });
+        // Normalize CRLF to LF for cross-platform SSE compatibility
+        buffer = buffer.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
 
         while (buffer.includes("\n\n")) {
           const idx = buffer.indexOf("\n\n");
@@ -103,7 +105,9 @@ export class OpenCodeEventHandler {
     let type = "";
     let data: any = {};
 
-    for (const line of raw.split("\n")) {
+    // Normalize line endings (SSE spec allows CR, LF, or CRLF)
+    const normalized = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    for (const line of normalized.split("\n")) {
       if (line.startsWith("event:")) type = line.slice(6).trim();
       if (line.startsWith("data:")) {
         try { data = JSON.parse(line.slice(5).trim()); } catch {}
