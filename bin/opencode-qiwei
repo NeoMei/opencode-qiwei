@@ -21,7 +21,7 @@ const QIWEI_CONFIG = join(homedir(), ".config", "opencode", "qiwei.json");
 
 async function runSetup() {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
-  const ask = (q: string): Promise<string> => new Promise(r => rl.question(q, r));
+  const ask = (q) => new Promise(r => rl.question(q, r));
 
   console.log("\n📋 企业微信智能机器人配置向导\n");
   console.log("请在企业微信管理后台获取以下信息：");
@@ -39,7 +39,7 @@ async function runSetup() {
 
   rl.close();
 
-  const config: any = {
+  const config = {
     botId: botId.trim(),
     secret: secret.trim(),
     corpId: "",
@@ -93,7 +93,7 @@ async function runDoctor() {
   try {
     await import("@wecom/aibot-node-sdk");
     console.log("✅ 企业微信 SDK 已加载");
-  } catch (e: any) {
+  } catch (e) {
     console.log(`❌ SDK 加载失败: ${e.message}`);
   }
 
@@ -161,7 +161,7 @@ async function main() {
   try {
     if (cmd === "setup") return await runSetup();
     if (cmd === "doctor") return await runDoctor();
-    if (cmd === "status") { console.log("opencode-qiwei v0.3.0"); return; }
+    if (cmd === "status") { console.log("opencode-qiwei v0.3.2"); return; }
     if (cmd === "start") return await startStandalone({ daemon });
     if (cmd === "stop") {
       // Graceful stop: kill the daemon process
@@ -175,7 +175,7 @@ async function main() {
       return;
     }
     console.log("用法: opencode-qiwei <start|setup|doctor|status|stop> [--daemon] [--resolve-opencode]");
-  } catch (err: any) {
+  } catch (err) {
     console.error("错误:", err.message);
     process.exit(1);
   }
