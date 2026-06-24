@@ -35,6 +35,18 @@ const WecomConfigSchema = z.object({
 
 const DEFAULT_CONFIG_PATH = join(homedir(), ".config", "opencode", "qiwei.json");
 
+/**
+ * Resolve secrets in priority order: env vars > config file.
+ */
+export function resolveSecrets(config: WecomConfig): WecomConfig {
+  return {
+    ...config,
+    secret: process.env.QIWEI_BOT_SECRET?.trim() || config.secret,
+    corpSecret: process.env.QIWEI_CORP_SECRET?.trim() || config.corpSecret,
+    token: process.env.QIWEI_TOKEN?.trim() || config.token,
+    encodingAESKey: process.env.QIWEI_AES_KEY?.trim() || config.encodingAESKey,
+  };
+}
 export class ConfigManager {
   private configPath: string;
 
@@ -49,7 +61,8 @@ export class ConfigManager {
       throw new Error(`配置文件不存在: ${this.configPath}\n请先配置企业微信凭证`);
     }
     const raw = JSON.parse(readFileSync(this.configPath, "utf-8"));
-    return WecomConfigSchema.parse(raw);
+        const parsed = WecomConfigSchema.parse(raw);
+    return resolveSecrets(parsed);
   }
 
   save(config: WecomConfig): void {
