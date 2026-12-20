@@ -32,7 +32,7 @@
     "type": "git",
     "url": "git+https://github.com/NeoMei/opencode-qiwei.git"
   },
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "dependencies": {
     "@wecom/aibot-node-sdk": "^1.0.7",
     "zod": "^3.23.0"
